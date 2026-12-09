@@ -9,10 +9,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="codex.js"></script>
-  <script defer src="arena.js"></script>
-  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="style.css?v=2">
+  <script defer src="codex.js?v=2"></script>
+  <script defer src="dungeon.js?v=2"></script>
+  <script defer src="visuals.js?v=2"></script>
+  <script defer src="arena.js?v=2"></script>
+  <script defer src="app.js?v=2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -48,7 +50,13 @@
         <div class="viewport" id="viewport">
           <canvas id="arena" aria-label="마법 실험장. 클릭해 조준하고 스페이스바로 주문을 시전합니다."></canvas>
           <div class="scene-caption"><span aria-hidden="true">✧</span><span id="scene-name">마력 관측실</span></div>
-          <div class="battle-hud" id="battle-hud" hidden><div><strong id="hp-label">생명력 100 / 100</strong><div class="meter"><i id="hp-bar"></i></div></div><span id="wave-label"></span></div>
+          <div class="battle-hud" id="battle-hud" hidden><div><strong id="hp-label">생명 100 · 마력 100</strong><div class="meter"><i id="hp-bar"></i></div><div class="meter mana-meter"><i id="mana-bar"></i></div></div><span id="wave-label"></span></div>
+          <div class="boss-hud" id="boss-hud" hidden><div><strong id="boss-name"></strong><span id="boss-phase"></span></div><div class="meter"><i id="boss-bar"></i></div></div>
+          <div class="room-doors" id="room-doors" hidden>
+            <button data-door="north" title="북쪽 문">↑</button><button data-door="east" title="동쪽 문">→</button>
+            <button data-door="south" title="남쪽 문">↓</button><button data-door="west" title="서쪽 문">←</button>
+          </div>
+          <div class="dungeon-map" id="dungeon-map" hidden aria-label="탐사 지도"><strong id="map-count"></strong><div class="mini-map" id="mini-map"></div></div>
           <div id="battle-overlay" class="battle-overlay" hidden><strong id="battle-result"></strong><p id="battle-detail"></p><button id="battle-next" class="primary"></button></div>
           <div class="motion" id="motion" hidden aria-label="터치 이동"><button data-key="ArrowUp" aria-label="위">↑</button><button data-key="ArrowLeft" aria-label="왼쪽">←</button><button data-key="ArrowDown" aria-label="아래">↓</button><button data-key="ArrowRight" aria-label="오른쪽">→</button></div>
           <div class="scene-footer"><span id="scene-hint">클릭 조준 · SPACE 시전</span><span id="dungeon-seed"></span></div>
@@ -62,7 +70,9 @@
         <div class="formula-inner">
           <label class="spell-label" for="spell-name">주문 이름</label><input class="name-input" id="spell-name" type="text" maxlength="32" autocomplete="off">
           <div id="formula-rows" class="formula-rows"></div>
-          <div class="duration"><label for="duration">지속 시간</label><output id="duration-value" for="duration"></output><input type="range" id="duration" min="0.5" max="8" value="2.5" step="0.5"></div>
+          <div class="config-notes"><p id="config-notes"></p><button class="text-button" id="aspect-open">원소 변형</button></div>
+          <label class="chain-control" id="chain-control" hidden><span>연쇄 원소</span><select id="chain-element"></select></label>
+          <div class="duration"><label for="duration">지속 시간</label><output id="duration-value" for="duration"></output><input type="range" id="duration" min="0.5" max="8" value="2.5" step="0.5"><div class="duration-presets" aria-label="지속 시간 빠른 설정"><button data-duration="1">1초</button><button data-duration="2.5">2.5초</button><button data-duration="5">5초</button><button data-duration="8">8초</button></div></div>
           <button class="circle-open" id="circle-open"><canvas id="mini-circle" width="80" height="80" aria-hidden="true"></canvas><span><strong>마법진 편집</strong><small id="circle-count"></small></span><span class="circle-edit-mark" aria-hidden="true">✎</span></button>
           <div class="stats" id="stats"></div>
           <button class="primary cast" id="cast"><span aria-hidden="true">✦</span> 주문 시전 <kbd>SPACE</kbd></button>

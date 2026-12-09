@@ -6,8 +6,10 @@
   const groupLabels = {elements:"원소",forms:"형태",triggers:"발동 조건"};
   const fields = {elements:"element",forms:"form",triggers:"trigger"};
   const storageKey = "arcana-workshop-v1";
+  const touchQuery = matchMedia("(pointer: coarse)");
   let slots = [0,1,2].map(A.makeStarting), selected = 0, set = "elements";
-  let mode = "lab", logTimeout, hudKey = "";
+  let mode = "lab", logTimeout, hudKey = "", mapKey = "";
+  const configRows = {};
 
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
@@ -30,21 +32,63 @@
     if (status) logTimeout=setTimeout(() => {$("stage-status").textContent=mode==="lab" ? "대기 중" : "탐사 중";},2000);
   }
 
+  function updateMap(d) {
+    const current=d.layout;
+    const key=[d.seed,d.floor,current.id,current.cleared,d.state].join("|");
+    if(key===mapKey) return;
+    mapKey=key;
+    const rooms=Object.values(d.area.rooms);
+    const visited=rooms.filter(room => room.visited);
+    const visible=new Set(visited.flatMap(room => [room.id,...Object.values(room.doors)]));
+    $("map-count").textContent="탐사 "+visited.length+" / "+d.area.size;
+    const nodes=rooms.filter(room => visible.has(room.id)).map(room => {
+      const tile=document.createElement("span");
+      tile.className="map-cell";
+      tile.classList.toggle("seen",room.visited);
+      tile.classList.toggle("cleared",room.visited && room.cleared);
+      tile.classList.toggle("current",room===current);
+      tile.style.gridArea=(room.y+1)+" / "+(room.x+1);
+      for(const side of ["east","south"]) if(visible.has(room.doors[side])) tile.setAttribute("data-"+side,"");
+      tile.textContent=room===current ? "◆" : room.kind==="shrine" ? "+" : room.kind==="boss" ? "✦" : "";
+      tile.title=room.name+(room===current ? " · 현재 위치" : "");
+      return tile;
+    });
+    $("mini-map").replaceChildren(...nodes);
+    $("room-doors").querySelectorAll("button").forEach(button => {
+      const side=button.dataset.door;
+      const dest=d.area.rooms[current.doors[side]];
+      const text=A.depth.directions[side].label+" 문"+(dest ? " · "+dest.name : "");
+      button.hidden=!dest;
+      button.disabled=!current.cleared || d.state!=="playing";
+      button.setAttribute("aria-label",text+(button.disabled ? " · 잠김" : " · 이동"));
+      button.title=button.getAttribute("aria-label");
+    });
+  }
+
   function updateHUD(d) {
     const hp = Math.ceil(d.player.hp), mana = Math.floor(d.player.mana);
     const remaining = d.layout.enemies.filter(e => e.hp>0).length;
-    const key = [d.seed,d.floor,hp,mana,remaining,d.state].join("|");
+    const boss=d.layout.boss ? d.layout.enemies[0] : null;
+    const key = [d.seed,d.floor,d.layout.id,d.layout.cleared,hp,mana,remaining,boss?.hp,boss?.enraged,d.state].join("|");
     if (key === hudKey) return;
     hudKey = key;
-    $("scene-name").textContent=d.layout.theme.name;
+    $("scene-name").textContent=d.layout.theme.name+" · "+d.layout.name;
     $("hp-label").textContent="생명 "+hp+" · 마력 "+mana;
     $("hp-bar").style.width=hp+"%";
-    $("wave-label").textContent=d.floor+"층 · "+(d.layout.boss ? "보스" : "적 "+remaining);
+    $("mana-bar").style.width=mana+"%";
+    $("wave-label").textContent=d.floor+" / "+A.depth.maxFloor+"층"+(remaining && !boss ? " · 적 "+remaining : "");
     $("dungeon-seed").textContent="시드 "+d.seed.toString(16).toUpperCase().padStart(8,"0");
+    $("boss-hud").hidden=!boss || boss.hp<=0;
+    if (boss) {
+      $("boss-name").textContent=boss.name;
+      $("boss-phase").textContent=boss.enraged ? "2단계" : "1단계";
+      $("boss-bar").style.width=Math.max(0,100*boss.hp/boss.maxHp)+"%";
+    }
+    updateMap(d);
     const state = {
       fallen:["탐사 종료","같은 던전에서 주문을 바꿔 다시 도전할 수 있어요.","다시 도전"],
-      cleared:["봉인 해제","다음 층으로 이동합니다. 생명력이 최대 45 회복됩니다.","다음 층"],
-      victory:["던전 정복",d.layout.boss?.name+"을(를) 쓰러뜨렸습니다.","새 던전"]
+      cleared:[d.floor+"층 봉인 해제","다음 층으로 이동하면 생명력이 최대 45 회복됩니다.","다음 층"],
+      victory:["던전 정복","네 층의 수호자를 모두 쓰러뜨렸습니다.","새 던전"]
     }[d.state];
     $("battle-overlay").hidden=!state;
     if (state) {
@@ -95,7 +139,7 @@
     root.scrollTop=scroll;
   }
 
-  function selectSet(key,focus = false) {
+  function selectSet(key) {
     if (set!==key) {
       set=key;
       $("catalog-search").value="";
@@ -107,39 +151,73 @@
       button.setAttribute("aria-pressed",active);
     });
     renderCatalog();
-    if (focus) {
-      const target=$("catalog-grid").querySelector(".selected") ?? $("catalog-search");
-      target.focus({preventScroll:innerWidth>960});
-      if(innerWidth>960 && target.offsetParent && target!==$("catalog-search")) target.scrollIntoView({block:"nearest"});
+  }
+
+  function chooseField(group,value) {
+    const s=spell(), field=fields[group];
+    if(group==="elements" && s.element!==value) {
+      s.aspect=0;
+      if(s.chainElement===value) delete s.chainElement;
     }
+    s[field]=value;
+    save();renderCatalog();renderFormula();renderSlots();
+  }
+
+  function setupFormula() {
+    for (const [group,field] of Object.entries(fields)) {
+      const row=document.createElement("label"), kind=document.createElement("span");
+      const wrapper=document.createElement("span"), select=document.createElement("select");
+      const icon=runeIcon(A[group][spell()[field]],"#bb92f0");
+      row.className="formula-row";
+      kind.className="row-kind";kind.textContent=groupLabels[group];
+      wrapper.className="select-wrap";
+      select.id="config-"+field;
+      select.setAttribute("aria-label",groupLabels[group]+" 설정");
+      select.addEventListener("change",() => chooseField(group,select.value));
+      for(const [key,item] of Object.entries(A[group])) select.add(new Option(item.label,key));
+      wrapper.append(select);
+      row.append(icon,kind,wrapper);
+      $("formula-rows").append(row);
+      configRows[group]={select,icon};
+    }
+    const chain=$("chain-element");
+    chain.add(new Option("자동 추천",""));
+    for(const [key,item] of Object.entries(A.elements)) chain.add(new Option(item.label,key));
+    chain.addEventListener("change",() => {
+      if(chain.value) spell().chainElement=chain.value;
+      else delete spell().chainElement;
+      save();renderFormula();
+    });
   }
 
   function renderFormula() {
     const s = spell(), p = A.parameters(s), element = A.elements[s.element];
     $("duration").value=s.duration;
     $("duration-value").textContent=s.duration+"초";
-    const rows=$("formula-rows");
-    rows.replaceChildren();
+    document.querySelectorAll("[data-duration]").forEach(button => {
+      button.setAttribute("aria-pressed",Number(button.dataset.duration)===s.duration);
+    });
     for (const [group,field] of Object.entries(fields)) {
-      const item=A[group][s[field]];
-      const button=document.createElement("button");
-      button.className="formula-row";
-      button.dataset.pick=group;
-      button.setAttribute("aria-label",groupLabels[group]+" 선택 · "+item.label);
-      const info=document.createElement("span"), label=document.createElement("strong"), detail=document.createElement("small");
-      const kind=document.createElement("span");
-      kind.className="row-kind";kind.textContent=groupLabels[group];
-      label.textContent=item.label;
-      detail.textContent=field==="element" && s.aspect ? A.aspects[s.aspect].label+" 변형" : item.tag;
-      info.append(label,detail);
-      button.append(runeIcon(item,item.color ?? "#bb92f0"),info,kind);
-      rows.append(button);
+      const item=A[group][s[field]], {select,icon}=configRows[group];
+      select.value=s[field];
+      icon.style.setProperty("--tone",item.color ?? "#bb92f0");
+      icon.textContent=item.icon;
     }
+    const secondary=A.chainFor(s);
+    $("chain-control").hidden=s.trigger!=="chain";
+    const chain=$("chain-element");
+    for(const option of chain.options) option.disabled=option.value===s.element;
+    chain.options[0].textContent="자동 추천 · "+A.elements[A.chainFor({...s,chainElement:null})].label;
+    chain.value=s.chainElement===s.element ? "" : s.chainElement ?? "";
+    const note=A.forms[s.form].tag+" · "+(s.trigger==="chain" ? A.elements[secondary].label+" 후속타" : A.triggers[s.trigger].tag);
+    $("config-notes").textContent=note+(s.aspect ? " · "+A.aspects[s.aspect].label+" 변형" : "");
+    $("duration-value").title=p.time.toFixed(2)+"초 유효 지속 시간";
+    if(p.time!==s.duration) $("duration-value").textContent=s.duration+" → "+Number(p.time.toFixed(2))+"초";
     $("circle-count").textContent="각인 "+s.nodes.length+" / 12";
     const ctx=$("mini-circle").getContext("2d");
     ctx.clearRect(0,0,80,80);
     A.drawSigil(ctx,40,40,88,s.nodes,element.color,0,.93);
-    $("stats").innerHTML="<div><small>피해량</small><strong>"+p.damage+"</strong></div><div><small>마력 소모</small><strong>"+p.cost+"</strong></div><div><small>유효 반경</small><strong>"+Math.round(p.radius)+"</strong></div>";
+    $("stats").innerHTML="<div><small>타격당 피해</small><strong>"+p.damage+"</strong></div><div><small>마력 소모</small><strong>"+p.cost+"</strong></div><div><small>효과 반경</small><strong>"+Math.round(p.radius)+"</strong></div>";
   }
 
   function renderSlots() {
@@ -168,32 +246,43 @@
     if (!keyboard) $("slots").querySelector("[data-slot='"+index+"']").focus({preventScroll:true});
   }
 
+  function updateSceneHint() {
+    const depth=mode==="depth";
+    $("scene-hint").textContent=touchQuery.matches
+      ? (depth ? "방향 버튼 이동 · 탭 시전" : "화면을 탭해 시전")
+      : (depth ? "WASD 이동 · 클릭 / SPACE 시전" : "클릭 조준 · SPACE 시전");
+  }
+
   function switchMode(next = mode==="lab" ? "depth" : "lab") {
     mode=next;
     hudKey="";
+    mapKey="";
     arena.switch(mode);
     const depth=mode==="depth";
+    document.body.classList.toggle("depth-mode",depth);
     for(const [id,active] of [["lab-tab",!depth],["depth-tab",depth]]) {
       $(id).classList.toggle("active",active);
       $(id).setAttribute("aria-pressed",active);
     }
     $("page-title").textContent=depth ? "던전 탐사" : "마법 설계 공방";
-    $("page-subtitle").textContent=depth ? "직접 설계한 주문으로 세 층을 돌파하세요." : "원소와 룬을 엮어 나만의 주문을 만들어 보세요.";
+    $("page-subtitle").textContent=depth ? "갈림길을 탐사하고 네 층의 수호자를 쓰러뜨리세요." : "원소와 룬을 엮어 나만의 주문을 만들어 보세요.";
     $("stage-title").lastChild.textContent=depth ? " 던전 전투" : " 주문 실험장";
     $("depth-action").lastChild.textContent=depth ? " 공방 복귀" : " 던전 입장";
     $("battle-hud").hidden=!depth;
+    $("room-doors").hidden=!depth;
+    $("dungeon-map").hidden=!depth;
     $("motion").hidden=!depth;
     $("reset-stage").setAttribute("aria-label",depth ? "새 던전 생성" : "실험장 초기화");
     $("reset-stage").title=depth ? "새 던전 생성" : "초기화";
     $("arena").setAttribute("aria-label",depth ? "던전 전투. 방향키로 이동하고 스페이스바로 주문을 시전합니다." : "마법 실험장. 클릭해 조준하고 스페이스바로 주문을 시전합니다.");
-    const touch=matchMedia("(pointer: coarse)").matches;
-    $("scene-hint").textContent=touch ? (depth ? "방향 버튼 이동 · 탭 시전" : "화면을 탭해 시전") : (depth ? "WASD 이동 · 클릭 / SPACE 시전" : "클릭 조준 · SPACE 시전");
+    updateSceneHint();
     if (!depth) {
       $("scene-name").textContent="마력 관측실";
+      $("boss-hud").hidden=true;
       $("battle-overlay").hidden=true;
       $("dungeon-seed").textContent="";
     }
-    log(depth ? "움직이며 공격을 피하고, 룬을 연이어 시전하세요." : "주문을 시전해 마력을 관측하세요.");
+    log(depth ? (arena.dungeon.layout.cleared ? "지도에서 갈림길을 확인하고 열린 문으로 이동하세요." : "움직이며 공격을 피하고, 룬을 연이어 시전하세요.") : "주문을 시전해 마력을 관측하세요.");
   }
 
   function show(title, html) {
@@ -207,11 +296,11 @@
 
   function openHelp() {
     show("조작법",`<ol>
-      <li>룬 도감에서 원소, 형태와 발동 조건을 선택하세요. 원소 변형과 지속 시간도 바꿀 수 있어요.</li>
+      <li>주문 설정에서 원소, 형태, 발동 조건을 고르세요. 연쇄 발동에서는 두 번째 원소도 고를 수 있어요.</li>
       <li>마법진의 점에 위력, 범위 또는 효율 룬을 놓아 주문 수치를 조절하세요.</li>
       <li>실험장에서 연습 수정을 조준하고 <kbd>SPACE</kbd>를 누르세요. 터치 화면에서는 탭으로 시전합니다.</li>
       <li>서로 반응하는 원소를 4초 안에 같은 대상에 명중시키세요. <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>으로 장착 주문을 바꿉니다.</li>
-      <li>던전에서는 방향키나 <kbd>WASD</kbd>로 이동하고, 마력이 모이면 다시 시전하세요.</li>
+      <li>던전에서는 방향키나 <kbd>WASD</kbd>로 이동합니다. 방이 정화되면 열린 문까지 걷거나 문 버튼을 누르세요.</li>
     </ol>`);
   }
 
@@ -227,25 +316,28 @@
     for (const [key,item] of Object.entries(A.elements)) family.add(new Option(item.label,key));
     family.value=spell().element;
     const percent = number => Math.round(number*100)+"%";
+    const describe = i => {
+      const s=A.aspects[i];
+      return "피해 "+percent(s.power)+" · 범위 "+percent(s.range)+" · 속도 "+percent(s.speed)+" · 소모 "+percent(s.cost)+" · 지속 "+percent(s.uptime);
+    };
     function renderVariants() {
       grid.innerHTML=A.aspects.map((aspect,i) => {
         const active=spell().element===family.value && spell().aspect===i;
-        const detail="피해 "+percent(aspect.power)+" · 범위 "+percent(aspect.range)+" · 속도 "+percent(aspect.speed)+" · 소모 "+percent(aspect.cost)+" · 지속 "+percent(aspect.uptime);
-        return "<button class='quiet' data-aspect='"+i+"' aria-pressed='"+active+"' title='"+detail+"'>"+aspect.label+"<small>피해 "+percent(aspect.power)+"</small></button>";
+        return "<button class='quiet' data-aspect='"+i+"' aria-pressed='"+active+"' title='"+describe(i)+"'>"+aspect.label+"<small>피해 "+percent(aspect.power)+" · 소모 "+percent(aspect.cost)+"</small></button>";
       }).join("");
+      body.querySelector(".dialog-feedback").textContent=spell().element===family.value ? describe(spell().aspect) : "변형을 선택하면 이 슬롯에 즉시 적용됩니다.";
     }
     grid.addEventListener("click",event => {
       const button=event.target.closest("[data-aspect]");
       if (!button) return;
       spell().element=family.value;
+      if(spell().element===spell().chainElement) delete spell().chainElement;
       spell().aspect=Number(button.dataset.aspect);
       save();renderAll();renderVariants();
       grid.querySelector("[data-aspect='"+spell().aspect+"']").focus();
-      body.querySelector(".dialog-feedback").textContent=button.title;
     });
     family.addEventListener("change",() => {
       renderVariants();
-      body.querySelector(".dialog-feedback").textContent="";
     });
     renderVariants();
   }
@@ -335,6 +427,7 @@
   $("reactions-open").addEventListener("click",openReactions);
   $("circle-open").addEventListener("click",openCircle);
   $("variants-open").addEventListener("click",openVariants);
+  $("aspect-open").addEventListener("click",openVariants);
   $("library-open").addEventListener("click",openLibrary);
   $("lab-tab").addEventListener("click",() => switchMode("lab"));
   $("depth-tab").addEventListener("click",() => switchMode("depth"));
@@ -350,15 +443,9 @@
   $("catalog-grid").addEventListener("click",event => {
     const button=event.target.closest("[data-rune]");
     if (!button) return;
-    const field=fields[set], value=button.dataset.rune;
-    if (set==="elements" && spell().element!==value) spell().aspect=0;
-    spell()[field]=value;
-    save();renderCatalog();renderFormula();renderSlots();
+    const value=button.dataset.rune;
+    chooseField(set,value);
     $("catalog-grid").querySelector("[data-rune='"+value+"']").focus({preventScroll:true});
-  });
-  $("formula-rows").addEventListener("click",event => {
-    const row=event.target.closest("[data-pick]");
-    if (row) selectSet(row.dataset.pick,true);
   });
   $("slots").addEventListener("click",event => {
     const button=event.target.closest("[data-slot]");
@@ -369,6 +456,9 @@
   });
   $("spell-name").addEventListener("blur",() => {$("spell-name").value=spell().name;});
   $("duration").addEventListener("input",event => {spell().duration=Number(event.target.value);save();renderFormula();});
+  document.querySelectorAll("[data-duration]").forEach(button => {
+    button.addEventListener("click",() => {spell().duration=Number(button.dataset.duration);save();renderFormula();});
+  });
   $("randomize").addEventListener("click",() => {
     const element=pick(Object.keys(A.elements)), form=pick(Object.keys(A.forms));
     const nodes=Array.from({length:4},(_,i) => [(i*3+Math.floor(Math.random()*3))%12,pick(Object.keys(A.nodeKinds))]);
@@ -381,6 +471,9 @@
     if (event.button!==0) return;
     arena.point(event);
     if (mode==="depth" || event.pointerType!=="mouse") arena.cast(spell());
+  });
+  document.querySelectorAll("[data-door]").forEach(button => {
+    button.addEventListener("click",() => arena.travel(button.dataset.door));
   });
   document.querySelectorAll("[data-key]").forEach(button => {
     button.addEventListener("pointerdown",event => {
@@ -405,6 +498,7 @@
   });
   window.addEventListener("keyup",event => arena.keys.delete(motion[event.code]));
   window.addEventListener("blur",() => arena.keys.clear());
+  touchQuery.addEventListener("change",updateSceneHint);
 
   function importHash() {
     if (!location.hash.startsWith("#spell=")) return;
@@ -416,6 +510,7 @@
     try {history.replaceState(null,"",location.pathname+location.search);}
     catch { /* A local file URL can restrict history updates. */ }
   }
+  setupFormula();
   renderAll();
   switchMode("lab");
   importHash();

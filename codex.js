@@ -73,6 +73,8 @@
   ];
   const makeStarting = index => structuredClone(starting[index]);
   const own = (group, key) => typeof key === "string" && Object.hasOwn(group, key);
+  const chainFor = spell => own(elements,spell.chainElement) && spell.chainElement!==spell.element
+    ? spell.chainElement : opposing[spell.element];
 
   function cleanSpell(data) {
     if (!data || typeof data !== "object" || !own(elements,data.element)
@@ -87,9 +89,10 @@
         || node[0] < 0 || node[0] > 11 || place.has(node[0]) || !own(nodeKinds,node[1])) return null;
       place.add(node[0]);
     }
+    const chainElement=own(elements,data.chainElement) && data.chainElement!==data.element ? {chainElement:data.chainElement} : {};
     return {name:data.name.trim().slice(0,32) || "이름 없는 주문", element:data.element,
       form:data.form, trigger:data.trigger, duration:Math.round(data.duration * 2) / 2,
-      aspect:data.aspect, nodes:data.nodes.map(([index,kind]) => [index,kind])};
+      aspect:data.aspect, nodes:data.nodes.map(([index,kind]) => [index,kind]), ...chainElement};
   }
 
   function parameters(spell) {
@@ -177,6 +180,6 @@
     }
   }
 
-  window.Arcana = {elements,forms,triggers,aspects,reactions,opposing,nodeKinds,makeStarting,
+  window.Arcana = {elements,forms,triggers,aspects,reactions,nodeKinds,makeStarting,chainFor,
     cleanSpell,parameters,nodePosition,drawSigil,exportCode,importCode};
 })();

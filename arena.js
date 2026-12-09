@@ -1,6 +1,7 @@
 (() => {
   "use strict";
   const A = window.Arcana;
+  const V = A.visuals;
   const W = 880, H = 520, TAU = Math.PI * 2;
   const clamp = (v, min, max) => Math.max(min, Math.min(v, max));
   const gap = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
@@ -9,50 +10,6 @@
   const angleTo = (a,b) => Math.atan2(b.y-a.y,b.x-a.x);
   const polar = (p,r,a) => pt(p.x+Math.cos(a)*r,p.y+Math.sin(a)*r);
 
-  const chambers = [
-    {name:"흑요석 회랑", hue:"#a07bfb"},
-    {name:"서리 기록소", hue:"#82cfed"},
-    {name:"붉은 잿빛 예배당", hue:"#ed828a"},
-    {name:"별무리 지하묘실", hue:"#ce95f8"},
-    {name:"뿌리의 균열", hue:"#9ce1af"},
-    {name:"번개의 봉인실", hue:"#ebcc87"}
-  ];
-  const guardians = [
-    {name:"보랏빛 균열의 수호자", icon:"⬢", color:"#ce8cff", pattern:"ring"},
-    {name:"성운을 삼키는 망령", icon:"◈", color:"#9ddaed", pattern:"fan"},
-    {name:"재의 왕관", icon:"✵", color:"#ffa47e", pattern:"meteor"}
-  ];
-  const mobs = [
-    {name:"부유 룬", icon:"◇", color:"#cca5ed", speed:68, reach:162, hp:60},
-    {name:"슬레이트 파수꾼", icon:"⬟", color:"#f3a09a", speed:90, reach:44, hp:73},
-    {name:"서리 조각", icon:"✦", color:"#9fddff", speed:62, reach:225, hp:56}
-  ];
-
-  function seeded(seed) {
-    return () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
-  }
-  function makeFloor(seed,floor) {
-    const rand = seeded((seed + floor * 21929) >>> 0);
-    const theme = chambers[Math.floor(rand()*chambers.length)];
-    const boss = floor === 3 ? guardians[Math.floor(rand()*guardians.length)] : null;
-    const enemies = Array.from({length:boss ? 1 : floor+2},(_,i) => {
-      const type = boss ?? mobs[Math.floor(rand()*mobs.length)];
-      const theta = i/(floor+2)*4.6 + rand()*.5 - Math.PI/2;
-      const position = boss ? pt(W*.66,H*.43) : polar(pt(W*.58,H*.42),110+rand()*67,theta);
-      const hp = boss ? 315 + 5*Math.floor(rand()*10) : type.hp + floor*6;
-      return {...type,...position,hp,maxHp:hp,r:boss ? 31 : 19, boss:!!boss, cooldown:.9+rand()*1.5,marked:null,slow:0};
-    });
-    const stones = [];
-    for (let i=0;i<10 && stones.length < floor+1;i++) {
-      const stone = {x:240+rand()*425,y:95+rand()*320,r:20+rand()*17};
-      if (gap(stone,mid) < 100 || [...stones,...enemies].some(other => gap(stone,other)<stone.r+other.r+48)) continue;
-      stones.push(stone);
-    }
-    return {theme,boss,enemies,stones};
-  }
   function makeLab() {
     return [pt(622,187),pt(662,326),pt(307,158)].map((position,i) =>
       ({...position,r:18,icon:"◇",color:"#caa7ee",name:"연습 수정 "+(i+1),hp:Infinity,marked:null,slow:0}));
@@ -83,10 +40,15 @@
       this.time = 0;
       this.previous = 0;
       this.lastCast = -10;
+      this.shake = 0;
       this.bg = new Image();
       this.bg.src = "observatory.jpg";
+      this.terrain = new Image();
+      this.terrain.src = "depths.jpg";
+      this.atlas = new Image();
+      this.atlas.src = "inhabitants.png";
       this.sparks = Array.from({length:64},(_,i) => {
-        const random = seeded(400+i);
+        const random = A.depth.seeded(Math.imul(i+1,0x9e3779b9)>>>0);
         return {x:random()*W,y:random()*H,r:.55+random()*1.5,phase:random()*TAU};
       });
       this.reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -103,10 +65,11 @@
     get player() {return this.mode === "lab" ? mid : this.dungeon.player;}
     get aim() {return this.mode === "lab" ? this.lab.aim : this.dungeon.aim;}
     activeTargets() {return this.enemies.filter(e => e.hp > 0);}
-    clearEffects() {
+    clearEffects(resetInput=true) {
       for (const key of ["shots","pending","zones","hazards","rings","particles","labels"]) this[key] = [];
       this.lastCast = -10;
-      this.keys.clear();
+      this.shake = 0;
+      if (resetInput) this.keys.clear();
     }
     switch(mode) {
       if (mode === this.mode) return;
@@ -116,17 +79,46 @@
       else if (mode === "depth") this.syncDungeon();
     }
     newDungeon(seed = Math.floor(Math.random()*0xffffffff)) {
-      this.dungeon = {seed,floor:1,player:{...pt(155,H*.61),hp:100,mana:100,ward:0},aim:pt(W*.65,H*.43),state:"playing"};
+      this.dungeon = {seed,floor:1,player:{...mid,hp:100,mana:100,ward:0,facing:1,moving:false},aim:pt(W*.65,H*.43),state:"playing"};
       this.loadFloor();
     }
     loadFloor() {
       const d = this.dungeon;
-      this.clearEffects();
-      Object.assign(d.player,pt(155,H*.61),{mana:100,ward:0});
-      d.layout = makeFloor(d.seed,d.floor);
-      d.aim = {...d.layout.enemies[0]};
+      d.area = A.depth.makeDepthFloor(d.seed,d.floor);
+      d.player.mana=100;
       d.state = "playing";
+      this.enterRoom(d.area.startId);
+    }
+    enterRoom(id,from) {
+      const d=this.dungeon;
+      this.clearEffects(!from);
+      d.layout=d.area.rooms[id];
+      d.layout.visited=true;
+      const door=A.depth.directions[from];
+      const entry=door ? pt(door.x-door.dx*74,door.y-door.dy*73) : mid;
+      Object.assign(d.player,entry,{ward:0,moving:false,hitUntil:0,castUntil:0});
+      d.entryLock=this.time+.45;
+      d.aim=this.activeTargets()[0] ? {...this.activeTargets()[0]} : pt(W*.64,H*.52);
+      if (d.layout.kind==="shrine" && !d.layout.rewarded) {
+        d.layout.rewarded=true;
+        d.player.hp=Math.min(100,d.player.hp+34);
+        d.player.mana=100;
+        this.ring(mid,d.layout.theme.hue,132,.85,"light");
+        this.sparkle(mid,d.layout.theme.hue,72,225,"light");
+        this.callbacks.log("회복의 제단 · 생명력과 마력이 회복됐습니다.","회복");
+      } else {
+        const message=d.layout.boss ? d.layout.boss.name+"이(가) 모습을 드러냈습니다."
+          : d.layout.cleared ? "열린 문으로 걸어가거나 문을 눌러 이동하세요." : "적을 쓰러뜨리면 다음 방으로 가는 문이 열립니다.";
+        this.callbacks.log(message,d.layout.cleared ? "길 열림" : "전투 중");
+      }
       this.syncDungeon();
+    }
+    travel(side) {
+      const d=this.dungeon;
+      const target=d?.layout.doors[side];
+      if (this.mode!=="depth" || d.state!=="playing" || !d.layout.cleared || !target || this.paused) return false;
+      this.enterRoom(target,A.depth.directions[side].opposite);
+      return true;
     }
     next() {
       const d = this.dungeon;
@@ -150,17 +142,25 @@
       if (this.mode === "lab") this.lab.aim = p;
       else this.dungeon.aim = p;
     }
-    sparkle(p,color,count=26,speed=150) {
+    sparkle(p,color,count=26,speed=150,key="arcane") {
       for (let i=0;i<(this.reduced ? Math.ceil(count/4) : count);i++) {
         const a = Math.random()*TAU;
         const v = speed*(.18+Math.random()*.82);
-        const life = .24+Math.random()*.65;
-        this.particles.push({...p,vx:Math.cos(a)*v,vy:Math.sin(a)*v,color,life,duration:life,r:.7+Math.random()*2.5});
+        const kind = this.reduced || i%5===0 ? "mote"
+          : i%8===0 ? "smoke" : V.crystalKinds.has(key) ? "shard" : "streak";
+        const life = .24+Math.random()*(kind==="smoke" ? .92 : .66);
+        const r = kind==="smoke" ? 8+Math.random()*12 : .7+Math.random()*2.3;
+        this.particles.push({x:p.x,y:p.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,
+          color,life,duration:life,r,angle:a,kind});
       }
-      if (this.particles.length > 720) this.particles.splice(0,this.particles.length-720);
+      const max=this.reduced ? 180 : 850;
+      if (this.particles.length>max) this.particles.splice(0,this.particles.length-max);
     }
-    ring(p,color,radius,duration=.48) {
-      this.rings.push({p,color,radius,life:duration,duration});
+    ring(p,color,radius,duration=.48,key="arcane") {
+      this.rings.push({p:{x:p.x,y:p.y},color,radius,life:duration,duration,key,phase:Math.random()*TAU});
+    }
+    beam(p,end,color,radius,duration,key) {
+      this.rings.push({p,end,color,radius,life:duration,duration,key,phase:Math.random()*TAU});
     }
     label(p,text,color) {
       this.labels.push({x:p.x,y:p.y-19,text,color,life:1});
@@ -178,9 +178,13 @@
       this.lastCast = this.time;
       const origin = {...this.player}, target = {...this.aim};
       const activate = at => this.activate(spell,v,origin,at);
+      if (this.mode==="depth") {
+        this.player.castUntil=this.time+.25;
+        this.player.facing=target.x>=origin.x ? 1 : -1;
+      }
       this.callbacks.log(spell.name+" · "+A.triggers[spell.trigger].label,"시전 중");
       if (spell.trigger === "impact") {
-        this.projectile(origin,target,435*v.speed,9,v.time,color,enemy => activate(enemy));
+        this.projectile(origin,target,435*v.speed,9,v.time,color,enemy => activate(enemy),spell.element);
       } else if (spell.trigger === "delay" || spell.trigger === "expiry") {
         this.pending.push({p:target,color,left:spell.trigger === "delay" ? .7 : spell.duration,activate});
       } else if (spell.trigger === "proximity" || spell.trigger === "marked") {
@@ -189,18 +193,20 @@
       } else {
         activate(target);
       }
-      this.sparkle(origin,color,14,76);
+      this.ring(origin,color,49,.33,spell.element);
+      this.sparkle(origin,color,34,120,spell.element);
     }
-    projectile(origin,target,speed,r,time,color,onHit) {
+    projectile(origin,target,speed,r,time,color,onHit,key) {
       const a = angleTo(origin,target);
-      this.shots.push({...origin,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,r,color,left:time,onHit,trail:[]});
+      this.shots.push({...origin,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,r,color,left:time,onHit,key,trail:[]});
     }
     activate(spell,v,origin,target,follow=true) {
       const color = A.elements[spell.element].color;
       const hit = enemy => this.hit(enemy,spell.element,v.damage);
       const blast = (where,radius=v.radius) => {
-        this.sparkle(where,color,47,radius*2.15);
-        this.ring(where,color,radius);
+        this.sparkle(where,color,66,radius*2.15,spell.element);
+        this.ring(where,color,radius,.61,spell.element);
+        this.shake=Math.max(this.shake,Math.min(4.4,radius/28));
         this.activeTargets().filter(e => gap(e,where)<radius+e.r).forEach(hit);
       };
       switch (spell.form) {
@@ -208,14 +214,14 @@
         case "fan": {
           const a = angleTo(origin,target);
           const offsets = spell.form === "fan" ? [-.27,-.135,0,.135,.27] : [0];
-          offsets.forEach(offset => this.projectile(origin,polar(origin,150,a+offset),465*v.speed,v.radius,v.time,color,hit));
+          offsets.forEach(offset => this.projectile(origin,polar(origin,150,a+offset),465*v.speed,v.radius,v.time,color,hit,spell.element));
           break;
         }
         case "beam": {
           const direction = angleTo(origin,target);
           const dx = Math.cos(direction), dy = Math.sin(direction);
           const end = polar(origin,W*1.12,direction);
-          this.rings.push({p:origin,end,color,radius:v.radius,life:.32,duration:.32});
+          this.beam(origin,end,color,v.radius,.47,spell.element);
           this.activeTargets().filter(e => {
             const x=e.x-origin.x,y=e.y-origin.y;
             return x*dx+y*dy>0 && Math.abs(x*dy-y*dx)<v.radius+e.r;
@@ -225,17 +231,17 @@
         case "orbit":
         case "field": {
           const orbit = spell.form === "orbit";
-          this.zones.push({p:orbit ? origin : target,color,r:v.radius,left:v.time,next:0,orbit,hit});
+          this.zones.push({p:orbit ? origin : target,color,r:v.radius,left:v.time,next:0,orbit,hit,key:spell.element});
           break;
         }
         case "comet":
-          this.ring(target,color,v.radius,.58);
-          this.rings.push({p:pt(target.x+94,target.y-170),end:target,color,radius:13,life:.5,duration:.5});
+          this.ring(target,color,v.radius,.58,spell.element);
+          this.beam(pt(target.x+94,target.y-170),target,color,20,.5,spell.element);
           this.pending.push({p:target,color,left:.5,activate:at => blast(at)});
           break;
         case "ward":
           if (this.mode === "depth") this.player.ward = Math.max(this.player.ward,v.time+1.2);
-          this.ring(origin,color,v.radius,.65);
+          this.ring(origin,color,v.radius,.65,spell.element);
           blast(origin);
           break;
         default:
@@ -246,20 +252,27 @@
         this.pending.push({p:target,color,left:.65,activate:at => this.activate(spell,{...v,damage:Math.ceil(v.damage*.65)},origin,at,false)});
       }
       if (spell.trigger === "chain") {
-        const element = A.opposing[spell.element];
+        const element = A.chainFor(spell);
         this.pending.push({p:target,color:A.elements[element].color,left:.5,activate:at => {
           const anchor = this.activeTargets().filter(e => gap(e,at)<195).sort((a,b) => gap(a,at)-gap(b,at))[0];
           const p = anchor ?? at;
-          this.ring(p,A.elements[element].color,112);
-          this.sparkle(p,A.elements[element].color,29,175);
+          const secondary=A.elements[element].color;
+          this.beam(origin,p,secondary,11,.38,element);
+          this.ring(p,secondary,112,.63,element);
+          this.sparkle(p,secondary,47,175,element);
           this.activeTargets().filter(e => gap(e,p)<112+e.r).forEach(e => this.hit(e,element,Math.round(v.damage*.78)));
         }});
       }
     }
     damage(enemy,amount,color) {
       enemy.hp -= amount;
-      this.label(enemy,Math.round(amount),color);
-      if (enemy.hp <= 0) this.sparkle(enemy,enemy.color,37,135);
+      enemy.hitUntil=this.time+.18;
+      const y=enemy.sprite ? enemy.y-(enemy.boss ? 43 : 21) : enemy.y;
+      this.label({...enemy,y},Math.round(amount),color);
+      if (enemy.hp <= 0) {
+        this.sparkle(enemy,enemy.color,52,175);
+        this.ring(enemy,enemy.color,enemy.boss ? 164 : 61,.72);
+      }
     }
     displace(enemy,origin,amount) {
       if (this.mode !== "depth" || enemy.boss) return;
@@ -271,7 +284,8 @@
       const element = A.elements[key];
       const previous = enemy.marked?.key;
       this.damage(enemy,power,element.color);
-      this.sparkle(enemy,element.color,22,130);
+      this.sparkle(enemy,element.color,28,151,key);
+      this.ring(enemy,element.color,37,.32,key);
       const reaction = A.reactions.find(r => r.pair.includes(previous) && r.pair.includes(key) && previous !== key);
       enemy.marked = reaction ? null : {key,left:4,next:.55};
       if (key === "frost" || key === "bloom" || key === "stone") enemy.slow = key === "bloom" ? 1.35 : .85;
@@ -279,8 +293,10 @@
       if (key === "void") this.displace(enemy,this.player,-21);
       if (key === "light" && this.mode === "depth") this.player.hp = Math.min(100,this.player.hp+3);
       if (!reaction) return;
-      this.ring(enemy,reaction.color,reaction.radius,.65);
-      this.sparkle(enemy,reaction.color,60,230);
+      this.shake=Math.max(this.shake,5.6);
+      this.ring(enemy,reaction.color,reaction.radius,.76,key);
+      this.ring(enemy,reaction.color,reaction.radius*.71,.48,previous);
+      this.sparkle(enemy,reaction.color,88,270,previous);
       this.label({...enemy,y:enemy.y-30},reaction.label,reaction.color);
       this.callbacks.log(reaction.pair.map(k => A.elements[k].label).join(" + ")+" · "+reaction.label,"연쇄 반응");
       this.enemies.filter(e => (e.hp>0 || e===enemy) && gap(e,enemy)<reaction.radius).forEach(e => {
@@ -299,48 +315,88 @@
     }
     updateDungeon(dt) {
       const d = this.dungeon, p = d.player;
-      p.mana = Math.min(100,p.mana+dt*21);
+      p.mana = Math.min(100,p.mana+dt*(d.layout.cleared ? 34 : 22));
       p.ward = Math.max(0,p.ward-dt);
       const has = (a,b) => this.keys.has(a) || this.keys.has(b);
       const x=Number(has("ArrowRight","d"))-Number(has("ArrowLeft","a"));
       const y=Number(has("ArrowDown","s"))-Number(has("ArrowUp","w"));
-      if (x || y) this.move(p,polar(p,211*dt,Math.atan2(y,x)));
+      p.moving=!!(x || y);
+      if (p.moving) {
+        if (x) p.facing=Math.sign(x);
+        this.move(p,polar(p,228*dt,Math.atan2(y,x)));
+        if (d.layout.cleared && this.time>d.entryLock) {
+          const exit=Object.keys(d.layout.doors).find(side => {
+            const dir=A.depth.directions[side];
+            return (dir.dx*x>0 || dir.dy*y>0) && gap(dir,p)<36;
+          });
+          if (exit && this.travel(exit)) return;
+        }
+      }
       for (const e of this.activeTargets()) {
         const dist = gap(p,e);
         const dir = angleTo(e,p);
+        e.facing=p.x>=e.x ? 1 : -1;
+        if (e.boss && !e.enraged && e.hp<=e.maxHp*.48) {
+          e.enraged=true;
+          this.ring(e,e.color,152,.86);
+          this.sparkle(e,e.color,59,160);
+          this.callbacks.log(e.name+" · 2단계 공격이 시작됩니다.","보스 2단계");
+        }
         const speed = (e.speed ?? 46)*(e.slow>0 ? .36 : 1);
         if (dist>(e.reach ?? 175)) this.move(e,polar(e,speed*dt,dir));
         e.cooldown -= dt*(e.slow>0 ? .67 : 1);
         if (e.cooldown>0) continue;
-        e.cooldown = e.boss ? 1.8 : 1.7+Math.random()*.7;
-        if (dist>380) continue;
+        e.cooldown = e.boss ? (e.enraged ? 1.25 : 1.9) : 1.6+Math.random()*.8;
+        if (dist>380 && !e.boss) continue;
+        e.attackUntil=this.time+.32;
         if (e.pattern === "meteor") {
-          for (let i=0;i<4;i++) {
-            const where = i === 0 ? {...p} : polar(p,77,dir+TAU*i/3);
-            this.hazards.push({...where,delay:.8,life:.22,r:44,damage:20,color:e.color});
+          const count=e.enraged ? 6 : 3;
+          for (let i=0;i<=count;i++) {
+            const where = i === 0 ? {...p} : polar(p,89,dir+TAU*i/count);
+            this.hazards.push({...where,delay:.72,life:.24,r:40,damage:14,color:e.color});
           }
+        } else if (e.pattern === "cross") {
+          for(let i=0;i<(e.enraged ? 16 : 8);i++) this.enemyShot(e,i*TAU/(e.enraged ? 16 : 8)+this.time*.2,206,11);
+          this.hazards.push({...p,delay:.8,life:.24,r:43,damage:14,color:e.color});
         } else if (e.pattern === "ring" || e.pattern === "fan") {
-          const n = e.pattern === "ring" ? 11 : 5;
-          for (let i=0;i<n;i++) this.enemyShot(e,dir+(e.pattern === "ring" ? i*TAU/n : (i-2)*.192),e.pattern === "fan" ? 233 : 182,16);
+          const n = e.pattern === "ring" ? (e.enraged ? 15 : 10) : (e.enraged ? 9 : 5);
+          for (let i=0;i<n;i++) this.enemyShot(e,dir+(e.pattern === "ring" ? i*TAU/n : (i-(n-1)/2)*.18),e.pattern === "fan" ? 222 : 180,13);
         } else if (e.reach<50) {
           this.hazards.push({...e,delay:.32,life:.18,r:55,damage:13});
         } else this.enemyShot(e,dir,166,10);
       }
       this.hazards = this.hazards.filter(h => {
-        if (h.delay>0) {h.delay -= dt;return true;}
+        if (h.delay>0) {
+          h.delay-=dt;
+          if (h.delay<=0) {
+            this.ring(h,h.color ?? "#ffabc9",h.r*1.2,.38);
+            this.sparkle(h,h.color ?? "#ffabc9",16,105);
+          }
+          return true;
+        }
         if (h.vx !== undefined) {h.x+=h.vx*dt;h.y+=h.vy*dt;}
         h.life-=dt;
-        if (gap(h,p)<h.r+13 && !h.hit) {
+        if (gap(h,p)<h.r+13 && !h.hit && p.hitUntil<this.time) {
           h.hit=true;
+          p.hitUntil=this.time+.35;
           p.hp = Math.max(0,p.hp-h.damage*(p.ward>0 ? .22 : 1));
-          this.sparkle(p,"#fda7c1",13,112);
+          this.sparkle(p,"#fda7c1",20,111);
           this.label(p,Math.ceil(h.damage*(p.ward>0 ? .22 : 1)),"#ffabc9");
           if (h.vx !== undefined) return false;
         }
         return h.life>0 && h.x>-80 && h.y>-80 && h.x<W+80 && h.y<H+80;
       });
       if (p.hp <= 0) d.state="fallen";
-      else if (!this.activeTargets().length) d.state=d.floor===3 ? "victory" : "cleared";
+      else if (!d.layout.cleared && !this.activeTargets().length) {
+        d.layout.cleared=true;
+        this.hazards=[];
+        if(d.layout.boss) {
+          d.state=d.floor===A.depth.maxFloor ? "victory" : "cleared";
+        } else {
+          p.hp=Math.min(100,p.hp+10);
+          this.callbacks.log("방 정화 · 생명력 10 회복 · 다음 통로가 열렸습니다.","길 열림");
+        }
+      }
       this.syncDungeon();
     }
     enemyShot(e,dir,speed,damage) {
@@ -362,12 +418,12 @@
         }));
         this.shots.push(...this.shots.splice(0).filter(s => {
           s.trail.unshift(pt(s.x,s.y));
-          if (s.trail.length>9) s.trail.pop();
+          if (s.trail.length>16) s.trail.pop();
           s.x+=s.vx*dt;s.y+=s.vy*dt;s.left-=dt;
           const hit = targets.find(e => e.hp>0 && gap(e,s)<e.r+s.r);
           if (hit) {s.onHit(hit);return false;}
           const stone = this.mode === "depth" && this.dungeon.layout.stones.some(r => gap(r,s)<r.r+s.r*.6);
-          if (stone) this.sparkle(s,s.color,10,80);
+          if (stone) this.sparkle(s,s.color,16,94,s.key);
           return !stone && s.left>0 && s.x>-40 && s.y>-40 && s.x<W+40 && s.y<H+40;
         }));
         this.zones = this.zones.filter(z => {
@@ -379,7 +435,8 @@
               const dist = gap(e,p);
               if (dist<z.r+e.r && (!z.orbit || dist>z.r-e.r-25)) z.hit(e);
             }
-            this.sparkle(polar(p,z.r*.85,this.time*4),z.color,9,81);
+            this.sparkle(polar(p,z.r*.85,this.time*4),z.color,17,91,z.key);
+            this.ring(p,z.color,z.r,.47,z.key);
           }
           return z.left>0;
         });
@@ -396,6 +453,7 @@
         if (this.mode === "depth") this.updateDungeon(dt);
       }
       this.rings = this.rings.filter(x => (x.life-=dt)>0);
+      this.shake=Math.max(0,this.shake-dt*19);
       this.labels = this.labels.filter(x => {x.y-=dt*23;return (x.life-=dt)>0;});
       this.particles = this.particles.filter(x => {
         x.x+=x.vx*dt;x.y+=x.vy*dt;x.vx*=.98;x.vy*=.98;
@@ -404,7 +462,13 @@
     }
     drawTerrain(c) {
       c.fillStyle="#15101f";c.fillRect(0,0,W,H);
-      if (this.bg.complete && this.bg.naturalWidth) {
+      const room=this.mode==="depth" ? this.dungeon.layout : null;
+      if (room && this.terrain.complete && this.terrain.naturalWidth) {
+        const w=this.terrain.naturalWidth/2,h=this.terrain.naturalHeight/2;
+        const tile=room.theme.tile;
+        c.drawImage(this.terrain,(tile%2)*w,Math.floor(tile/2)*h,w,h,0,0,W,H);
+        c.fillStyle="#0c09141e";c.fillRect(0,0,W,H);
+      } else if (this.bg.complete && this.bg.naturalWidth) {
         const scale=Math.max(W/this.bg.naturalWidth,H/this.bg.naturalHeight);
         const w=this.bg.naturalWidth*scale,h=this.bg.naturalHeight*scale;
         c.drawImage(this.bg,(W-w)/2,(H-h)/2,w,h);
@@ -418,17 +482,36 @@
         for(let y=0;y<H;y+=32) {c.beginPath();c.moveTo(0,y);c.lineTo(W,y);c.stroke();}
         A.drawSigil(c,mid.x,mid.y,506,[[0,"power"],[4,"power"],[8,"power"]],"#927bae",0,.52);
       }
-      if (this.mode === "depth") {
-        const {theme,stones}=this.dungeon.layout;
+      if (room) {
+        const {theme,stones}=room;
         c.fillStyle=theme.hue+"15";c.fillRect(0,0,W,H);
+        if (room.kind==="shrine") {
+          const pulse=this.reduced ? 0 : Math.sin(this.time*2)*8;
+          V.glow(c,mid.x,mid.y,79+pulse,theme.hue,.41);
+          A.drawSigil(c,mid.x,mid.y,175,[[0,"range"],[4,"range"],[8,"range"]],theme.hue,this.time*.12,.82);
+          c.font="34px Georgia";c.textAlign="center";c.textBaseline="middle";c.fillStyle="#f2fff4";
+          c.fillText("✧",mid.x,mid.y);
+        }
+        for (const side of Object.keys(room.doors)) {
+          const door=A.depth.directions[side];
+          const color=room.cleared ? theme.hue : "#a8658f";
+          V.glow(c,door.x,door.y,73,color,room.cleared ? .45 : .2);
+          A.drawSigil(c,door.x,door.y,112,[],color,0,.56);
+        }
         for (const rock of stones) {
+          c.save();c.translate(rock.x,rock.y);c.rotate(rock.angle);
+          c.beginPath();c.ellipse(2,12,rock.r*1.2,rock.r*.54,0,0,TAU);
+          c.fillStyle="#08071291";c.fill();
           c.beginPath();
-          for (let i=0;i<7;i++) {
-            const p=polar(rock,rock.r*(i%2 ? .92 : 1),i*TAU/7);
-            if (i===0) c.moveTo(p.x,p.y);else c.lineTo(p.x,p.y);
-          }
-          c.closePath();c.fillStyle="#1d152c";c.fill();c.strokeStyle=theme.hue+"95";c.lineWidth=2;c.stroke();
-          circle(c,rock.x,rock.y,rock.r*.52,theme.hue+"50",1.3);
+          const r=rock.r;
+          c.moveTo(-r*.96,r*.15);c.lineTo(-r*.63,-r*.55);c.lineTo(r*.03,-r);
+          c.lineTo(r*.77,-r*.51);c.lineTo(r,r*.28);c.lineTo(r*.23,r*.78);c.lineTo(-r*.44,r*.68);c.closePath();
+          c.fillStyle="#171623";c.fill();c.strokeStyle=theme.hue+"66";c.lineWidth=1.3;c.stroke();
+          c.beginPath();c.moveTo(-r*.6,-r*.5);c.lineTo(.14*r,-r*.17);c.lineTo(.77*r,-r*.51);
+          c.lineTo(.28*r,r*.29);c.lineTo(-.53*r,r*.34);c.closePath();c.fillStyle=theme.hue+"39";c.fill();
+          c.beginPath();c.moveTo(r*.12,-r*.78);c.lineTo(-r*.17,-r*.25);c.lineTo(r*.31,r*.04);c.lineTo(r*.05,r*.48);
+          c.strokeStyle=theme.hue+"b0";c.lineWidth=1.5;c.stroke();
+          c.restore();
         }
       }
     }
@@ -442,88 +525,95 @@
       c.font=(e.boss?45:30)+"px Segoe UI Symbol,sans-serif";
       c.fillText(e.icon,e.x,e.y+phase-4);
       c.restore();
-      if (this.mode === "depth") {
-        c.fillStyle="#140a1c";c.fillRect(e.x-e.r,e.y-e.r-10,e.r*2,4);
-        c.fillStyle=color;c.fillRect(e.x-e.r,e.y-e.r-10,e.r*2*(e.hp/e.maxHp),4);
+    }
+    drawActors(c,p,color,phase) {
+      const actors=[...this.activeTargets(),p].sort((a,b) => a.y-b.y);
+      const ratio=clamp(this.canvas.height/this.canvas.width*(W/H),.78,1.48);
+      for(const actor of actors) {
+        const isPlayer=actor===p;
+        const size=isPlayer ? 93 : actor.boss ? 143 : actor.sprite===2 ? 89 : 81;
+        const tint=isPlayer ? color : actor.marked ? A.elements[actor.marked.key].color : actor.color;
+        const attack=Math.max(0,(isPlayer ? actor.castUntil ?? 0 : actor.attackUntil ?? 0)-this.time)*2.4;
+        const hit=Math.max(0,(actor.hitUntil ?? 0)-this.time)*1.4;
+        const bob=this.reduced ? 0 : Math.sin(phase*(actor.moving ? 15 : 3)+actor.x*.04)*(actor.moving ? 4.8 : actor.sprite===2 ? 1.2 : 2.7);
+        V.paintSprite(c,this.atlas,isPlayer ? 0 : actor.sprite,actor,
+          {size,color:tint,facing:actor.facing,bob,ratio,highlight:Math.min(.65,attack+hit)});
+        if (isPlayer) {
+          if (p.ward>0) {
+            circle(c,p.x,p.y-13,29,color+"34");
+            A.drawSigil(c,p.x,p.y-13,75,[],tint,phase*.6,.83);
+          }
+          continue;
+        }
+        if (actor.marked) V.glow(c,actor.x,actor.y+6,30,tint,.33);
+        if (!actor.boss) {
+          const barY=Math.max(12,actor.y-size*.89+bob-5);
+          c.fillStyle="#090610";c.fillRect(actor.x-16,barY,32,4);
+          c.fillStyle=tint;c.fillRect(actor.x-16,barY,32*(actor.hp/actor.maxHp),4);
+        }
       }
     }
     draw() {
       const c=this.ctx;
       c.setTransform(this.canvas.width/W,0,0,this.canvas.height/H,0,0);
       this.drawTerrain(c);
+      c.save();
+      if (this.shake>0 && !this.reduced) c.translate(Math.sin(this.time*87)*this.shake,Math.cos(this.time*71)*this.shake*.7);
       const spell=this.callbacks.spell();
       const color=A.elements[spell.element].color;
       const phase=this.reduced ? 0 : this.time;
       for(const s of this.sparks) {
         const opacity=.19+(Math.sin(phase*1.85+s.phase)+1)*.24;
         c.globalAlpha=opacity;
-        circle(c,s.x,(s.y-phase*8+H*1000)%H,s.r,"#dab1ff");
+          circle(c,s.x,(s.y-(phase*8)%H+H)%H,s.r,"#dab1ff");
       }
       c.globalAlpha=1;
       const p=this.player;
       if (this.mode === "lab") {
         const glare=c.createRadialGradient(p.x,p.y,0,p.x,p.y,137);
-        glare.addColorStop(0,"#e7c6ffb0");glare.addColorStop(.12,"#c277fbb0");glare.addColorStop(.45,"#a259ea32");glare.addColorStop(1,"#8d48e600");
+        glare.addColorStop(0,"#fff2ffca");glare.addColorStop(.12,color+"b0");glare.addColorStop(.45,color+"32");glare.addColorStop(1,color+"00");
         circle(c,p.x,p.y,137,glare);
-        A.drawSigil(c,p.x,p.y,351,spell.nodes,"#d5a5ff",phase*.045,.76);
-        A.drawSigil(c,p.x,p.y,198,spell.nodes,"#d7aeff",-phase*.11,.81);
+        A.drawSigil(c,p.x,p.y,351,spell.nodes,color,phase*.045,.76);
+        A.drawSigil(c,p.x,p.y,198,spell.nodes,"#f0cbff",-phase*.11,.81);
         for(let i=0;i<24;i++) {
           const q=polar(p,24+i*5.9,phase*(.3+i*.027)+i*2.39);
-          circle(c,q.x,q.y,i%4===0 ? 2.4 : 1.2,i%3===0 ? "#f4d9ff" : "#bf8aff");
+          circle(c,q.x,q.y,i%4===0 ? 2.4 : 1.2,i%3===0 ? "#f4d9ff" : color);
         }
         c.save();
         c.shadowColor="#c18bff";c.shadowBlur=27;
         c.fillStyle="#fff0ff";c.textAlign="center";c.textBaseline="middle";c.font="54px Georgia,serif";
         c.fillText("✦",p.x,p.y+2+Math.sin(phase*2)*3);
         c.restore();
-      } else {
-        circle(c,p.x,p.y,21,color+"75",1.7);
-        if(p.ward>0) circle(c,p.x,p.y,29,"#eddaffb0",3);
-        const dir=angleTo(p,this.aim);
-        c.beginPath();
-        const a=polar(p,19,dir),b=polar(p,12,dir+2.38),d=polar(p,12,dir-2.38);
-        c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.lineTo(d.x,d.y);c.closePath();
-        c.fillStyle="#f4e9ff";c.fill();
+        this.activeTargets().forEach(e => this.drawCrystal(c,e));
+      } else this.drawActors(c,p,color,phase);
+      for(const v of this.pending) {
+        V.glow(c,v.p.x,v.p.y,29,v.color,.46);
+        A.drawSigil(c,v.p.x,v.p.y,64,[],v.color,-phase*.4,.79);
+        circle(c,v.p.x,v.p.y,12+Math.sin(phase*5)*5,v.color+"a0",1.5);
       }
-      this.activeTargets().forEach(e => this.drawCrystal(c,e));
-      for(const v of this.pending) circle(c,v.p.x,v.p.y,16+Math.sin(phase*5)*5,v.color+"80",1.5);
       for(const h of this.hazards) {
         const danger=h.color ?? "#ff8eb4";
-        circle(c,h.x,h.y,h.r,h.delay>0 ? danger+"28" : danger+"b0");
-        circle(c,h.x,h.y,h.r,danger,1.6);
+        if (h.vx!==undefined) {
+          V.glow(c,h.x,h.y,h.r*2.25,danger,.84);
+          circle(c,h.x,h.y,h.r*.64,"#ffe5f5");
+        } else {
+          circle(c,h.x,h.y,h.r,h.delay>0 ? danger+"3c" : danger+"b0");
+          circle(c,h.x,h.y,h.r,danger,1.6);
+          circle(c,h.x,h.y,h.r*Math.min(1,Math.max(.15,1-h.delay)),danger+"b6",1.1);
+        }
       }
       for(const z of this.zones) {
         const center=z.orbit ? p : z.p;
-        circle(c,center.x,center.y,z.r,z.color+"27");
+        V.glow(c,center.x,center.y,z.r,z.color,.27);
+        circle(c,center.x,center.y,z.r,z.color+"29");
         A.drawSigil(c,center.x,center.y,z.r*2.36,[],z.color,phase*.36,.83);
         if(z.orbit) for(let i=0;i<4;i++){
           const q=polar(center,z.r,phase*3+i*TAU/4);circle(c,q.x,q.y,8,z.color);
         }
       }
-      for(const s of this.shots) {
-        s.trail.forEach((trail,i) => {
-          c.globalAlpha=(1-i/10)*.42;
-          circle(c,trail.x,trail.y,s.r*(1-i/12),s.color);
-        });
-        c.globalAlpha=1;
-        circle(c,s.x,s.y,s.r*.74,s.color);
-        circle(c,s.x,s.y,s.r*.28,"#ffefff");
-      }
-      for(const r of this.rings) {
-        const t=r.life/r.duration;
-        c.globalAlpha=t*.87;
-        if(r.end) {
-          c.beginPath();c.moveTo(r.p.x,r.p.y);c.lineTo(r.end.x,r.end.y);c.strokeStyle=r.color;c.lineWidth=r.radius*t*1.7;c.stroke();
-          c.strokeStyle="#fff3ff";c.lineWidth=Math.max(1,r.radius*t*.4);c.stroke();
-        }else {
-          circle(c,r.p.x,r.p.y,r.radius*(1-t*.78),r.color+"30");
-          circle(c,r.p.x,r.p.y,r.radius*(1-t*.78),r.color,2.6);
-        }
-      }
-      for(const s of this.particles) {
-        c.globalAlpha=s.life/s.duration;
-        circle(c,s.x,s.y,s.r,s.color);
-      }
+      for(const s of this.shots) V.paintShot(c,s,this.reduced);
+      for(const r of this.rings) V.paintRing(c,r,this.reduced);
+      V.paintParticles(c,this.particles);
       c.textAlign="center";c.textBaseline="middle";c.font="bold 16px Noto Sans KR, sans-serif";
       for(const s of this.labels) {
         c.globalAlpha=Math.min(1,s.life*2);c.fillStyle=s.color;c.fillText(s.text,s.x,s.y);
@@ -531,10 +621,10 @@
       c.globalAlpha=.63;
       const aim=this.aim;
       if(this.mode==="lab" || this.dungeon.state==="playing") {
-        circle(c,aim.x,aim.y,11,"#e5c9ff",1.2);
+        circle(c,aim.x,aim.y,11,color,1.2);
         circle(c,aim.x,aim.y,2.1,"#f0ddff");
       }
-      c.globalAlpha=1;
+      c.restore();
     }
     loop(now) {
       const dt=clamp((now-this.previous)/1000,0,.035);
@@ -549,5 +639,4 @@
   }
 
   A.Arena = Arena;
-  A.makeFloor = makeFloor;
 })();

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100e17">
+  <meta name="description" content="원소와 룬을 엮어 나만의 주문을 만들고, 던전에서 시험하는 마법 설계 샌드박스.">
+  <title>ARCANA · 마법 설계 샌드박스</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="codex.js"></script>
+  <script defer src="arena.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-inner">
+      <a href="./" class="brand" aria-label="ARCANA 처음 화면"><span class="brand-mark" aria-hidden="true">✧</span><span>ARCANA</span></a>
+      <nav class="modes" aria-label="게임 모드">
+        <button id="lab-tab" class="mode active" aria-pressed="true"><span aria-hidden="true">✦</span> 주문 공방</button>
+        <button id="depth-tab" class="mode" aria-pressed="false"><span aria-hidden="true">◇</span> 던전 탐사</button>
+      </nav>
+      <div class="top-actions"><button class="icon-button" id="help-open" aria-label="조작법" title="조작법">?</button><button class="quiet" id="library-open"><span aria-hidden="true">▤</span> 설계도</button></div>
+    </div>
+  </header>
+
+  <main class="workshop">
+    <section class="intro" aria-labelledby="page-title">
+      <div><h1 id="page-title">마법 설계 공방</h1><p class="subtitle" id="page-subtitle">원소와 룬을 엮어 나만의 주문을 만들어 보세요.</p></div>
+      <button class="quiet depth-link" id="depth-action"><span aria-hidden="true">◇</span> 던전 입장</button>
+    </section>
+
+    <div class="bench">
+      <aside class="panel catalog" aria-labelledby="catalog-title">
+        <div class="panel-head"><h2 id="catalog-title"><span aria-hidden="true">❖</span> 룬 도감</h2><span id="catalog-count" class="micro"></span></div>
+        <div class="catalog-inner">
+          <div class="segments" aria-label="룬 분류"><button data-set="elements" class="active" aria-pressed="true">원소</button><button data-set="forms" aria-pressed="false">형태</button><button data-set="triggers" aria-pressed="false">발동</button></div>
+          <label class="search"><span aria-hidden="true">⌕</span><input id="catalog-search" type="search" placeholder="룬 검색…" aria-label="룬 검색"></label>
+          <div class="catalog-grid" id="catalog-grid"></div>
+        </div>
+        <div class="catalog-bottom"><button class="text-button" id="variants-open"><span aria-hidden="true">✧</span> 원소 계열 변형 <span class="micro" id="variants-count"></span></button></div>
+      </aside>
+
+      <section class="panel stage" aria-labelledby="stage-title">
+        <div class="panel-head"><h2 id="stage-title"><span aria-hidden="true">⊙</span> 주문 실험장</h2><div class="stage-actions"><span id="stage-status" class="stage-status">대기 중</span><button class="icon-button reset" id="reset-stage" aria-label="실험장 초기화" title="초기화">↻</button></div></div>
+        <div class="viewport" id="viewport">
+          <canvas id="arena" aria-label="마법 실험장. 클릭해 조준하고 스페이스바로 주문을 시전합니다."></canvas>
+          <div class="scene-caption"><span aria-hidden="true">✧</span><span id="scene-name">마력 관측실</span></div>
+          <div class="battle-hud" id="battle-hud" hidden><div><strong id="hp-label">생명력 100 / 100</strong><div class="meter"><i id="hp-bar"></i></div></div><span id="wave-label"></span></div>
+          <div id="battle-overlay" class="battle-overlay" hidden><strong id="battle-result"></strong><p id="battle-detail"></p><button id="battle-next" class="primary"></button></div>
+          <div class="motion" id="motion" hidden aria-label="터치 이동"><button data-key="ArrowUp" aria-label="위">↑</button><button data-key="ArrowLeft" aria-label="왼쪽">←</button><button data-key="ArrowDown" aria-label="아래">↓</button><button data-key="ArrowRight" aria-label="오른쪽">→</button></div>
+          <div class="scene-footer"><span id="scene-hint">클릭 조준 · SPACE 시전</span><span id="dungeon-seed"></span></div>
+        </div>
+        <div class="stage-bottom"><div id="combat-log" role="status" aria-live="polite"><span aria-hidden="true">✧</span><span>주문을 시전해 마력을 관측하세요.</span></div></div>
+        <div class="slots" id="slots" aria-label="장착 주문"></div>
+      </section>
+
+      <aside class="panel formula" aria-labelledby="formula-title">
+        <div class="panel-head"><h2 id="formula-title"><span aria-hidden="true">✧</span> 주문 설계</h2><button class="icon-button" id="randomize" aria-label="무작위 주문 생성" title="무작위 주문 생성">⚄</button></div>
+        <div class="formula-inner">
+          <label class="spell-label" for="spell-name">주문 이름</label><input class="name-input" id="spell-name" type="text" maxlength="32" autocomplete="off">
+          <div id="formula-rows" class="formula-rows"></div>
+          <div class="duration"><label for="duration">지속 시간</label><output id="duration-value" for="duration"></output><input type="range" id="duration" min="0.5" max="8" value="2.5" step="0.5"></div>
+          <button class="circle-open" id="circle-open"><canvas id="mini-circle" width="80" height="80" aria-hidden="true"></canvas><span><strong>마법진 편집</strong><small id="circle-count"></small></span><span class="circle-edit-mark" aria-hidden="true">✎</span></button>
+          <div class="stats" id="stats"></div>
+          <button class="primary cast" id="cast"><span aria-hidden="true">✦</span> 주문 시전 <kbd>SPACE</kbd></button>
+        </div>
+      </aside>
+    </div>
+    <footer class="footer"><span>ARCANA <span class="footer-dot">·</span> 마법 설계 샌드박스</span><button class="text-button" id="reactions-open">원소 연쇄 도감 <span aria-hidden="true">◈</span></button></footer>
+  </main>
+
+  <dialog id="modal" aria-labelledby="dialog-title">
+    <div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-button" id="close-dialog" aria-label="닫기">×</button></div>
+    <div id="dialog-body" class="dialog-body"></div>
+  </dialog>
+  <noscript>ARCANA를 플레이하려면 JavaScript를 켜 주세요.</noscript>
+</body>
+</html>
